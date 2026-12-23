@@ -3,17 +3,21 @@
 // Apollo's "Auto Hide Read Posts" relies on Reddit's api/hide, and read posts
 // still come back on refresh when a hide never reaches or sticks on Reddit.
 // This leaves Apollo's permanent hide as it is and filters each loaded feed page
-// against the app's own read history, so both apply.
+// against what the app itself shows as read, so both apply: the read history,
+// the posts whose cells were drawn as read (`isRead`, what greys a title), and
+// Reddit's own `visited` flag.
 //
 // Feeds only (Home, subreddits, Popular, All, multireddits). Profiles, Saved,
 // Hidden, search and comment listings are untouched. Stickied posts stay.
 
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <os/lock.h>
 
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloPostReadState.h"
+#import "ApolloSwiftRuntime.h"
 
 @interface RDKClient : NSObject
 @end
@@ -32,43 +36,121 @@ static BOOL ApolloHideReadIsFeedPath(NSString *path) {
     return [feed numberOfMatchesInString:path options:0 range:NSMakeRange(0, path.length)] > 0;
 }
 
-static BOOL ApolloHideReadIsRead(id item, NSSet<NSString *> *readIDs) {
-    if (!ApolloClassRDKLink || ![item isKindOfClass:ApolloClassRDKLink]) return NO;
-    if ([item respondsToSelector:@selector(stickied)] &&
-        ((BOOL (*)(id, SEL))objc_msgSend)(item, @selector(stickied))) return NO;
-    NSString *postID = ApolloSendObject(item, @selector(identifier));
-    if (![postID isKindOfClass:NSString.class] || postID.length == 0) return NO;
-    return [readIDs containsObject:postID] || [readIDs containsObject:[@"t3_" stringByAppendingString:postID]];
+#pragma mark - What counts as read
+
+// Bare post ID ("abc123"), the form the read history stores.
+static NSString *ApolloHideReadBareID(id value) {
+    if (![value isKindOfClass:NSString.class] || [(NSString *)value length] == 0) return nil;
+    NSString *bare = [(NSString *)value lowercaseString];
+    if ([bare hasPrefix:@"t3_"]) bare = [bare substringFromIndex:3];
+    return bare.length > 0 ? bare : nil;
 }
+
+static NSString *ApolloHideReadLinkID(id link) {
+    if (!ApolloClassRDKLink || ![link isKindOfClass:ApolloClassRDKLink]) return nil;
+    return ApolloHideReadBareID(ApolloSendObject(link, @selector(fullName)))
+        ?: ApolloHideReadBareID(ApolloSendObject(link, @selector(identifier)));
+}
+
+static BOOL ApolloHideReadFlag(id link, SEL getter) {
+    return [link respondsToSelector:getter] && ((BOOL (*)(id, SEL))objc_msgSend)(link, getter);
+}
+
+// Posts seen drawn as read, oldest first. Kept across launches and capped like
+// Apollo's own history.
+static NSString *const kApolloHideReadSeenKey = @"ApolloHideReadLocallySeenIDs";
+static NSUInteger const kApolloHideReadSeenMax = 5000;
+static os_unfair_lock sSeenLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableOrderedSet<NSString *> *sSeen;
+
+// Call with sSeenLock held.
+static NSMutableOrderedSet<NSString *> *ApolloHideReadSeenLocked(void) {
+    if (!sSeen) {
+        NSArray *saved = [[NSUserDefaults standardUserDefaults] stringArrayForKey:kApolloHideReadSeenKey];
+        sSeen = saved ? [NSMutableOrderedSet orderedSetWithArray:saved] : [NSMutableOrderedSet orderedSet];
+    }
+    return sSeen;
+}
+
+static void ApolloHideReadSetSeen(NSString *postID, BOOL read) {
+    if (postID.length == 0) return;
+    os_unfair_lock_lock(&sSeenLock);
+    NSMutableOrderedSet<NSString *> *seen = ApolloHideReadSeenLocked();
+    if (read) {
+        [seen addObject:postID];
+        if (seen.count > kApolloHideReadSeenMax) [seen removeObjectAtIndex:0];
+    } else {
+        [seen removeObject:postID];
+    }
+    os_unfair_lock_unlock(&sSeenLock);
+}
+
+static void ApolloHideReadSaveSeen(void) {
+    os_unfair_lock_lock(&sSeenLock);
+    // -array is a live view of the set, so copy it before unlocking.
+    NSArray *ids = [[NSArray alloc] initWithArray:ApolloHideReadSeenLocked().array];
+    os_unfair_lock_unlock(&sSeenLock);
+    [[NSUserDefaults standardUserDefaults] setObject:ids forKey:kApolloHideReadSeenKey];
+}
+
+// Every post the app knows is read, as bare IDs. `historyCount` and `seenCount`
+// are for the log.
+static NSSet<NSString *> *ApolloHideReadKnownIDs(NSUInteger *historyCount, NSUInteger *seenCount) {
+    NSArray<NSString *> *history = ApolloReadPostIDsSnapshot();
+    NSMutableSet<NSString *> *known = [NSMutableSet set];
+    for (id value in history) {
+        NSString *bare = ApolloHideReadBareID(value);
+        if (bare) [known addObject:bare];
+    }
+    os_unfair_lock_lock(&sSeenLock);
+    NSMutableOrderedSet<NSString *> *seen = ApolloHideReadSeenLocked();
+    // Clear Read History empties the history: nothing is read any more.
+    if (history && history.count == 0) [seen removeAllObjects];
+    [known addObjectsFromArray:seen.array];
+    if (seenCount) *seenCount = seen.count;
+    os_unfair_lock_unlock(&sSeenLock);
+    if (historyCount) *historyCount = history.count;
+    return known;
+}
+
+#pragma mark - Feed pages
 
 static NSArray *ApolloHideReadFilter(NSArray *items) {
     if (![items isKindOfClass:NSArray.class] || items.count == 0) return items;
-    NSArray<NSString *> *snapshot = ApolloReadPostIDsSnapshot();
-    if (snapshot.count == 0) return items;
-    NSSet<NSString *> *readIDs = [NSSet setWithArray:snapshot];
+    NSUInteger historyCount = 0, seenCount = 0, known = 0, visited = 0, stickied = 0, unnamed = 0;
+    NSSet<NSString *> *readIDs = ApolloHideReadKnownIDs(&historyCount, &seenCount);
     NSMutableArray *unread = [NSMutableArray arrayWithCapacity:items.count];
     for (id item in items) {
-        if (!ApolloHideReadIsRead(item, readIDs)) [unread addObject:item];
+        NSString *postID = ApolloHideReadLinkID(item);
+        if (!postID) unnamed++;
+        BOOL inApp = postID && [readIDs containsObject:postID];
+        BOOL onReddit = postID && ApolloHideReadFlag(item, @selector(visited));
+        if (inApp) known++;
+        if (onReddit) visited++;
+        if (inApp || onReddit) {
+            if (!ApolloHideReadFlag(item, @selector(stickied))) continue;
+            stickied++;
+        }
+        [unread addObject:item];
     }
     // Apollo only asks for the next page while the feed has at least one post
     // (see ApolloEmptyFeedNextPage.xm), so a fully read page keeps its last one.
     if (unread.count == 0) [unread addObject:items.lastObject];
-    ApolloLog(@"[HideReadLocally] dropped %lu of %lu posts",
-              (unsigned long)(items.count - unread.count), (unsigned long)items.count);
+    ApolloLog(@"[HideReadLocally] dropped %lu of %lu posts (read in app %lu, visited on Reddit %lu, stickied kept %lu, no ID %lu; history %lu, seen read %lu)",
+              (unsigned long)(items.count - unread.count), (unsigned long)items.count, (unsigned long)known,
+              (unsigned long)visited, (unsigned long)stickied, (unsigned long)unnamed,
+              (unsigned long)historyCount, (unsigned long)seenCount);
     return unread;
 }
 
-// YES when every post in `fullnames` is in the read history, so the filter above
+// YES when every post in `fullnames` is known to be read, so the filter above
 // keeps it out of the feeds even if Reddit never stores the hide.
 static BOOL ApolloHideReadCoversAll(id fullnames) {
     if (![fullnames isKindOfClass:NSArray.class] || [(NSArray *)fullnames count] == 0) return NO;
-    NSArray<NSString *> *snapshot = ApolloReadPostIDsSnapshot();
-    if (snapshot.count == 0) return NO;
-    NSSet<NSString *> *readIDs = [NSSet setWithArray:snapshot];
+    NSSet<NSString *> *readIDs = ApolloHideReadKnownIDs(NULL, NULL);
     for (id name in (NSArray *)fullnames) {
-        if (![name isKindOfClass:NSString.class]) return NO;
-        NSString *bare = [name hasPrefix:@"t3_"] ? [name substringFromIndex:3] : name;
-        if (![readIDs containsObject:bare] && ![readIDs containsObject:[@"t3_" stringByAppendingString:bare]]) return NO;
+        NSString *bare = ApolloHideReadBareID(name);
+        if (!bare || ![readIDs containsObject:bare]) return NO;
     }
     return YES;
 }
@@ -116,3 +198,57 @@ static NSInteger ApolloHideReadStatus(NSError *error) {
 }
 
 %end
+
+#pragma mark - Posts drawn as read
+
+// `isRead` is what greys a post's title. `entering`: a post drawn unread again
+// (marked unread, history cleared) is forgotten. Not on the way out: Mark Read
+// on Scroll may set the flag a moment later.
+static void ApolloHideReadNoteCell(id cellNode, BOOL entering) {
+    BOOL read = ApolloReadBoolIvar(cellNode, "isRead", NO);
+    if (!read && !entering) return;
+    ApolloHideReadSetSeen(ApolloHideReadLinkID(ApolloObjectIvar(cellNode, "link")), read);
+}
+
+static void ApolloHideReadNoteCellExit(id cellNode) {
+    ApolloHideReadNoteCell(cellNode, NO);
+    __strong id cell = cellNode;
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHideReadNoteCell(cell, NO); });
+}
+
+%hook _TtC6Apollo17LargePostCellNode
+
+- (void)didEnterVisibleState {
+    %orig;
+    ApolloHideReadNoteCell(self, YES);
+}
+
+- (void)didExitVisibleState {
+    %orig;
+    ApolloHideReadNoteCellExit(self);
+}
+
+%end
+
+%hook _TtC6Apollo19CompactPostCellNode
+
+- (void)didEnterVisibleState {
+    %orig;
+    ApolloHideReadNoteCell(self, YES);
+}
+
+- (void)didExitVisibleState {
+    %orig;
+    ApolloHideReadNoteCellExit(self);
+}
+
+%end
+
+%ctor {
+    %init;
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidEnterBackgroundNotification
+                                                      object:nil
+                                                       queue:nil
+                                                  usingBlock:^(__unused NSNotification *note) { ApolloHideReadSaveSeen(); }];
+    ApolloLog(@"[HideReadLocally] module loaded");
+}
