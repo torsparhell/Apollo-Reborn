@@ -33,6 +33,8 @@ static NSHashTable<UITableView *> *sApolloDuoFeedTables;
 // than a readable preview.
 static const CGFloat kApolloDuoShortPaneMediaShare = 0.5;
 static const CGFloat kApolloDuoShortPaneMinimumMedia = 160.0;
+// Feed media on the closed Duo's outer display: a share of its height.
+static const CGFloat kApolloDuoClosedFeedMediaShare = 0.68;
 
 // Published once per geometry/settings change on the main thread. Texture
 // measures nodes on background threads, which must never read UIKit geometry.
@@ -233,6 +235,17 @@ static BOOL ApolloDuoMediaUpdateViewport(UITableView *table) {
                 if (CGRectGetHeight(screen.bounds) > CGRectGetWidth(screen.bounds)) columnWidth = 560.0;
                 centerOffset = ApolloDuoFeedCenterOffset(table, window, owner);
             }
+        }
+    } else if (window && !comments) {
+        // Closed Duo (these hooks only install on a Duo): the outer display is
+        // short for its width, so a portrait video at full feed width runs off
+        // both ends of the screen. Cap feed media to a share of the display
+        // height so the whole video fits under the header. A share of the
+        // window, not of the visible table, keeps the size steady while the
+        // header collapses and expands.
+        CGFloat displayHeight = floor(CGRectGetHeight(window.bounds));
+        if (isfinite(displayHeight) && displayHeight >= 100.0) {
+            height = floor(displayHeight * kApolloDuoClosedFeedMediaShare);
         }
     }
     CGFloat width = CGRectGetWidth(table.bounds);
