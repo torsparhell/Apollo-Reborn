@@ -58,7 +58,53 @@ static NSArray *ApolloHideReadFilter(NSArray *items) {
     return unread;
 }
 
+// YES when every post in `fullnames` is in the read history, so the filter above
+// keeps it out of the feeds even if Reddit never stores the hide.
+static BOOL ApolloHideReadCoversAll(id fullnames) {
+    if (![fullnames isKindOfClass:NSArray.class] || [(NSArray *)fullnames count] == 0) return NO;
+    NSArray<NSString *> *snapshot = ApolloReadPostIDsSnapshot();
+    if (snapshot.count == 0) return NO;
+    NSSet<NSString *> *readIDs = [NSSet setWithArray:snapshot];
+    for (id name in (NSArray *)fullnames) {
+        if (![name isKindOfClass:NSString.class]) return NO;
+        NSString *bare = [name hasPrefix:@"t3_"] ? [name substringFromIndex:3] : name;
+        if (![readIDs containsObject:bare] && ![readIDs containsObject:[@"t3_" stringByAppendingString:bare]]) return NO;
+    }
+    return YES;
+}
+
+// The HTTP status behind an api/hide failure, or 0 when no answer is attached.
+static NSInteger ApolloHideReadStatus(NSError *error) {
+    for (NSError *e = error; [e isKindOfClass:NSError.class]; e = e.userInfo[NSUnderlyingErrorKey]) {
+        for (id value in e.userInfo.allValues) {
+            if ([value isKindOfClass:NSHTTPURLResponse.class]) return ((NSHTTPURLResponse *)value).statusCode;
+        }
+    }
+    return 0;
+}
+
 %hook RDKClient
+
+// "Hide Read Posts" shows "Error hiding read posts" and leaves the posts in the
+// feed when Reddit refuses the hide. They are read, so they can go from the feed
+// anyway. Hiding an unread post still reports the failure: nothing local would
+// keep that one away.
+- (id)hideLinksWithFullnames:(id)fullnames completion:(id)completion {
+    if (!completion) return %orig;
+    void (^original)(NSError *) = completion;
+    NSUInteger count = [fullnames isKindOfClass:NSArray.class] ? [(NSArray *)fullnames count] : 0;
+    void (^wrapped)(NSError *) = ^(NSError *error) {
+        if ([error isKindOfClass:NSError.class]) {
+            BOOL covered = ApolloHideReadCoversAll(fullnames);
+            ApolloLog(@"[HideReadLocally] Reddit refused hiding %lu post(s): HTTP %ld, %@ %ld, %@; hidden in the app instead: %@",
+                      (unsigned long)count, (long)ApolloHideReadStatus(error), error.domain, (long)error.code,
+                      error.localizedDescription, covered ? @"yes" : @"no");
+            if (covered) error = nil;
+        }
+        original(error);
+    };
+    return %orig(fullnames, wrapped);
+}
 
 - (id)listingTaskWithPath:(NSString *)path parameters:(id)parameters pagination:(id)pagination completion:(id)completion {
     if (!completion || !ApolloHideReadIsFeedPath(path)) return %orig;
