@@ -225,6 +225,9 @@ static NSString *const UDKeyOpenLinksInSteamApp = @"OpenLinksInSteamApp";
 // be gathered in one place and hidden from Apollo's own General settings. We
 // read/write the same key Apollo uses, so the two stay in sync.
 static NSString *const UDKeyOpenVideosInYouTubeApp = @"OpenVideosInYouTubeApp";
+// What plays a YouTube video while the switch above is off (ApolloYouTubeOpenMode:
+// 0 or missing = classic player, 1 = in the post, 2 = off, an ordinary link).
+static NSString *const UDKeyYouTubePlayer = @"ApolloYouTubePlayer";
 // Apollo NATIVE key backing its "Open Links in" browser picker (String token;
 // missing = the in-app default). Verified tokens, recovered by driving the
 // native picker in the sim and reading back the persisted value:
@@ -260,11 +263,13 @@ static NSString *const UDKeyOpenLinksInBlueskyApp = @"OpenLinksInBlueskyApp";
 static NSString *const UDKeyOpenTwitterLinksViaNitter = @"OpenTwitterLinksViaNitter";
 static NSString *const UDKeyNitterInstanceHost = @"NitterInstanceHost";
 static NSString *const UDKeyCollapsePinnedComments = @"CollapsePinnedComments";
+// The old "Always Show" mode, which looked up every post opened. Only read at
+// launch, to move whoever had it on to the setting below (Tweak.xm).
 static NSString *const UDKeyShowDeletedComments = @"ShowDeletedComments";
 static NSString *const UDKeyTapToRevealDeletedComments = @"TapToRevealDeletedComments";
-// Passive mode: deleted comments stay off globally, but can be turned on for a
-// single comment thread from the comments "..." menu; the per-thread switch
-// resets when that thread is left. See ApolloDeletedCommentsMenu.xm.
+// Show Deleted Comments: puts the item in the comments "..." menu, which turns
+// them on for that one thread until it is left. Named for the "Passive" mode it
+// used to be. See ApolloDeletedCommentsMenu.xm.
 static NSString *const UDKeyPassiveDeletedComments = @"PassiveDeletedComments";
 static NSString *const UDKeyFilterNSFWRecentlyRead = @"FilterNSFWRecentlyRead";
 // Recently Read's own post size (BOOL, compact when YES); unset follows Apollo's.
@@ -402,6 +407,9 @@ static NSString *const ApolloIPadTabBarBottomChangedNotification = @"ApolloIPadT
 static NSString *const UDKeyTrueBlackKeyboardMode = @"TrueBlackKeyboardMode";
 // Spelling of interface text: 0 American (default, Apollo's own), 1 British. See ApolloSpelling.xm.
 static NSString *const UDKeySpellingStyle = @"SpellingStyle";
+// Language of the app's own text: absent follows the iPhone, otherwise a language code ("en",
+// "zh-Hans", "ca"). Latched at launch; see localization/ApolloAppLanguage.h.
+static NSString *const UDKeyAppLanguage = @"ApolloAppLanguage";
 // Settings icons: 0 = System, 1 = Light (default), 2 = Dark.
 static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
@@ -639,6 +647,16 @@ static NSString *const UDKeyTranslationSkipLanguages = @"TranslationSkipLanguage
 // has no effect while Bulk Translation is on, since that already removes the
 // native Translate action from the sheet. Default OFF via registerDefaults.
 static NSString *const UDKeyAppleTranslateSheet = @"AppleTranslateSheet";
+// Composer Translate button (ApolloComposerTranslate.xm): translates the text
+// being written into another language. Default ON via registerDefaults.
+static NSString *const UDKeyComposerTranslateButton = @"ComposerTranslateButton";
+// Which engine it uses: "auto" (default: Apple Intelligence, then Apple
+// Translate when the language is on the phone, then the Translation provider),
+// "ai", "apple" or "online" (the Translation provider, with its fallback).
+static NSString *const UDKeyComposerTranslateEngine = @"ComposerTranslateEngine";
+// Array<String>: the languages last picked from the button, newest first. Not a
+// setting; the button's menu offers them again.
+static NSString *const UDKeyComposerTranslateRecentLanguages = @"ComposerTranslateRecentLanguages";
 
 // On-device AI summaries (Apple FoundationModels, iOS 26+). Off by default.
 static NSString *const UDKeyEnableAISummaries = @"EnableAISummaries";
@@ -703,6 +721,18 @@ static NSString *const UDKeyPictureInPictureSkipSeconds = @"PictureInPictureSkip
 static NSString *const UDKeyPictureInPictureProgressBar = @"PictureInPictureProgressBar";
 // 0–3 = fixed corner (TL/TR/BL/BR), 4 = remember last position (ApolloPiPStartPosition).
 static NSString *const UDKeyPictureInPictureStartPosition = @"PictureInPictureStartPosition";
+// What the in-app PiP card does when another video gets sound (ApolloPiPSoundConflict):
+// 0 = PiP keeps sound, 1 = the other video takes the sound, 2 = close PiP (default;
+// a card without the sound stays). Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureSoundConflict = @"PictureInPictureSoundConflict";
+// Whether the in-app PiP card unmutes the video as it opens (ApolloPiPUnmuteOnOpen):
+// 0 = always, 1 = only when the user opened it explicitly, 2 = never (default).
+// Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureUnmuteOnOpen = @"PictureInPictureUnmuteOnOpen";
+// Whether the in-app PiP card returns the video to its post when the post
+// scrolls back on screen. Default YES (today's behaviour); when NO the card
+// keeps playing until closed.
+static NSString *const UDKeyPictureInPictureReturnToPost = @"PictureInPictureReturnToPost";
 // Internal (no settings UI): persisted floating-card geometry. The resting
 // position is a normalized center (fraction of window bounds) so it survives
 // rotation and differing video aspect ratios. The size is stored as an AREA
@@ -964,9 +994,9 @@ static NSString *const UDKeyDevvitInteractivePosts = @"DevvitInteractivePosts";
 // only consulted while DevvitInteractivePosts is on.
 static NSString *const UDKeyDevvitFeedWidgets = @"DevvitFeedWidgets";
 
-// Floating Post Tabs: chat-heads-style bubbles (max 5) that keep posts open
-// for instant return, created from the comments "..." menu. Default OFF
-// (opt-in). See ApolloFloatingTabs.xm.
+// Floating Tabs: chat-heads-style bubbles (max 8) that keep posts and
+// subreddits open for instant return, created from their "..." menus. Default
+// OFF (opt-in). See ApolloFloatingTabs.xm.
 static NSString *const UDKeyFloatingPostTabs = @"FloatingPostTabs";
 // Sub-toggle: bubbles released near each other magnetize into a draggable
 // pile (tap fans it apart). Default ON; only consulted while the master
@@ -977,6 +1007,11 @@ static NSString *const UDKeyFloatingPostTabsMagnet = @"FloatingPostTabsMagnet";
 // cancel). Default ON; only consulted while the master toggle is on. Off =
 // long-press does nothing (bubbles only tap and drag).
 static NSString *const UDKeyFloatingPostTabsPreview = @"FloatingPostTabsPreview";
+// Sub-toggle: a Live Activity lists the open tabs in the Dynamic Island and on
+// the Lock Screen while another app is in front. Default OFF (opt-in: the Lock
+// Screen shows the titles); only consulted while the master toggle is on, and
+// only offered where ApolloFloatingTabsOutsideSupported().
+static NSString *const UDKeyFloatingPostTabsOutside = @"FloatingPostTabsOutside";
 // Persisted open tabs (array of dicts: linkKey/permalink/title/subreddit +
 // dock state), rewritten on every tab mutation so bubbles survive relaunch.
 // Deliberately NOT registered with a default — absent means "no tabs".
@@ -1015,6 +1050,14 @@ static NSString *const UDKeyActionMenuLastPresented = @"ActionMenuLastPresented"
 // Posted (object = the context id) whenever a menu's order or hidden set changes.
 static NSString *const ApolloActionMenuLayoutsChangedNotification = @"ApolloActionMenuLayoutsChangedNotification";
 
+// The text editor's toolbar (Apollo Reborn → Interface → Customize Editor
+// Toolbar): { "order": [itemID…], "hidden": [itemID…], "menu": [itemID…] }, each
+// key saved only when it differs from the default. Absent means Apollo's own
+// toolbar, left untouched. Model and item IDs: ApolloEditorToolbarLayout.h.
+static NSString *const UDKeyEditorToolbarLayout = @"EditorToolbarLayout";
+// Whether that screen's preview stays pinned while the list scrolls (default).
+static NSString *const UDKeyEditorToolbarPreviewPinned = @"EditorToolbarPreviewPinned";
+
 // All+ r/all: blend NSFW posts into r/all the way old Reddit's r/all showed
 // them (see ApolloAllPlusNSFW.xm / ApolloAllPlusMerge.m). Opt-in, default OFF.
 static NSString *const UDKeyAllPlusNSFWEnabled = @"AllPlusNSFWEnabled";
@@ -1030,3 +1073,40 @@ static NSString *const UDKeyAllPlusNSFWBoost = @"AllPlusNSFWBoost";
 // audience for the release this ships in. See the gating doc in
 // ApolloWhatsNew.xm.
 static NSString *const UDKeyLastSeenWhatsNewVersion = @"LastSeenWhatsNewVersion";
+
+// Anime Lookup (Apollo Reborn → Anime Lookup; ApolloAnimeTrackerMenu.xm and
+// ApolloAnimeTracker.m). Opt-in, default OFF: adds "Look Up Anime" to a post's
+// ••• menu, which finds the series the post is about on the user's tracker.
+static NSString *const UDKeyAnimeLookupEnabled = @"AnimeLookupEnabled";
+// Sub-toggle, default ON, only consulted while the master is on: a tapped
+// AniList / MyAnimeList / Kitsu / AniDB link shows that series on the user's
+// own tracker instead of loading the page.
+static NSString *const UDKeyAnimeTrackerLinks = @"AnimeTrackerLinks";
+// ApolloAnimeTrackerService raw value: 0 = AniList (default), 1 = MyAnimeList,
+// 2 = Kitsu.
+static NSString *const UDKeyAnimeTrackerService = @"AnimeTrackerService";
+// ApolloAnimeTitleLanguage raw value: 0 = English (default), 1 = Romaji, 2 = Native.
+static NSString *const UDKeyAnimeTrackerTitleLanguage = @"AnimeTrackerTitleLanguage";
+// ApolloAnimeOpenDestination raw value, where "Open in <tracker>" takes a
+// series: 0 = an app for that tracker when one is installed (default),
+// 1 = Apollo's in-app browser, 2 = the phone's own browser.
+static NSString *const UDKeyAnimeTrackerOpenIn = @"AnimeTrackerOpenIn";
+// The user's own API client ids and what signing in with them returned
+// (ApolloAnimeTrackerAuth.m). None has a registered default: absent = not set.
+// The expiry keys hold seconds since 1970 as a double.
+static NSString *const UDKeyAniListClientID = @"AniListClientID";
+static NSString *const UDKeyAniListAccessToken = @"AniListAccessToken";
+static NSString *const UDKeyAniListTokenExpiry = @"AniListTokenExpiry";
+static NSString *const UDKeyAniListUserName = @"AniListUserName";
+static NSString *const UDKeyMyAnimeListClientID = @"MyAnimeListClientID";
+static NSString *const UDKeyMyAnimeListAccessToken = @"MyAnimeListAccessToken";
+static NSString *const UDKeyMyAnimeListRefreshToken = @"MyAnimeListRefreshToken";
+static NSString *const UDKeyMyAnimeListTokenExpiry = @"MyAnimeListTokenExpiry";
+static NSString *const UDKeyMyAnimeListUserName = @"MyAnimeListUserName";
+// Kitsu has no API clients to register: only the sign-in it returned, and the
+// account's id (its library calls are addressed by user id).
+static NSString *const UDKeyKitsuAccessToken = @"KitsuAccessToken";
+static NSString *const UDKeyKitsuRefreshToken = @"KitsuRefreshToken";
+static NSString *const UDKeyKitsuTokenExpiry = @"KitsuTokenExpiry";
+static NSString *const UDKeyKitsuUserName = @"KitsuUserName";
+static NSString *const UDKeyKitsuUserID = @"KitsuUserID";

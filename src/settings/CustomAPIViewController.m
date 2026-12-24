@@ -73,6 +73,8 @@
 #import "settings/ApolloBackupDocument.h"
 #import "settings/ApolloAutomaticBackup.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
+#import "settings/ApolloLanguageViewController.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloLocalBackupsViewController.h"
 #import "settings/ApolloThanksToViewController.h"
 #import "settings/ApolloBuyUsACoffeeViewController.h"
@@ -81,11 +83,13 @@
 #import "crash/ApolloCrashReportsViewController.h"
 #import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
+#import "settings/ApolloAnimeLookupSettingsViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
 #import "settings/ApolloSubredditSectionsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloFollowingSection.h"
 #import "settings/TranslationSettingsViewController.h"
 #import "PictureInPictureViewController.h"
@@ -1305,9 +1309,18 @@ typedef NS_ENUM(NSInteger, Tag) {
         }];
     apiKeys.iconSystemName = @"key.fill";
     apiKeys.iconTileColor = [UIColor systemGrayColor];
+    ApolloSettingsRow *language =
+        [self hubDisclosureRowWithID:@"setup.language"
+                               title:@"Language"
+                            subtitle:^NSString * { return ApolloAppLanguageNativeName(ApolloAppLanguage()); }
+                                push:^UIViewController * {
+            return [[ApolloLanguageViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    language.iconSystemName = @"globe";
+    language.iconTileColor = UIColor.systemBlueColor;
     return [ApolloSettingsSection sectionWithTitle:@"Setup"
                                             footer:@"Your Reddit sign-in credentials, plus optional Imgur, Giphy and Image Chest keys for uploads and GIFs, and a Kagi Session Link for searching Reddit with Kagi."
-                                              rows:@[ assistant, apiKeys ]];
+                                              rows:@[ assistant, apiKeys, language ]];
 }
 
 - (ApolloSettingsSection *)buildFeaturesSection {
@@ -1355,6 +1368,14 @@ typedef NS_ENUM(NSInteger, Tag) {
     ApolloSettingsRow *linkPreviews = [self buildLinkPreviewsRow];
     ApolloSettingsRow *polls = [self buildPollsRow];
     ApolloSettingsRow *apolloAI = [self buildApolloAIRow];
+    ApolloSettingsRow *animeLookup =
+        [self hubDisclosureRowWithID:@"feat.animeLookup" title:@"Anime Lookup" subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloAnimeLookupSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    // tv.fill is in every SF Symbols release the tweak runs on; a sky blue no other tile uses.
+    animeLookup.iconSystemName = @"tv.fill";
+    animeLookup.iconTileColor = [UIColor colorWithRed:0.24 green:0.71 blue:0.95 alpha:1.0];
 
     posts.iconSystemName        = @"newspaper.fill";              posts.iconTileColor        = [UIColor systemOrangeColor];
     comments.iconSystemName     = @"text.bubble.fill";            comments.iconTileColor     = [UIColor systemGreenColor];
@@ -1372,7 +1393,7 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Features"
                                             footer:@"Fine-tune posts, comments, media, subreddits, profile layout and the interface."
                                               rows:@[ posts, comments, media, subreddits, profileLayout, interface_, duo,
-                                                      linkPreviews, polls, apolloAI ]];
+                                                      linkPreviews, polls, apolloAI, animeLookup ]];
 }
 
 - (ApolloSettingsSection *)buildAdvancedSection {
@@ -2039,9 +2060,9 @@ typedef NS_ENUM(NSInteger, Tag) {
 
 // The "Open in App" screen now lives in native General → Open Links — see
 // ApolloSettingsNativeInjections.xm. Besides the Bluesky / GitHub / Steam
-// toggles it mirrors Apollo's own YouTube switch and "Open Links in" browser
-// picker against their native keys; the native General → Other rows are
-// hidden (registration in the same file).
+// toggles it has the YouTube choice and mirrors Apollo's own "Open Links in"
+// browser picker, against their native keys; the native General → Other rows
+// are hidden (registration in the same file).
 
 // Compact state shown below the Info Row disclosure. This is derived from the
 // same globals as the destination form, so returning from that screen only
@@ -2177,7 +2198,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     ApolloSettingsRow *floatingTabs =
         [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabs"
-                                     title:@"Floating Post Tabs"
+                                     title:@"Floating Tabs"
                                       isOn:^BOOL { return sFloatingPostTabs; }
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsSwitchToggled:sender]; }];
 
@@ -2195,9 +2216,21 @@ typedef NS_ENUM(NSInteger, Tag) {
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsPreviewSwitchToggled:sender]; }];
     preview.visible = ^BOOL { return sFloatingPostTabs; };
 
-    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs"
-                                            footer:@"Keep up to 5 posts open as floating bubbles. In a post, choose Keep in Floating Tab from the ••• menu. Tap a bubble to jump back to the post, or drag it onto the ✕ to close it. Magnetic Stacking piles bubbles together when you drop one on another. Hold to Preview shows the post while you hold a bubble down, and opens it when you let go."
-                                              rows:@[ floatingTabs, magnet, preview ]];
+    NSString *footer = @"Keep up to 8 posts and subreddits open as bubbles: choose Keep in Floating Tab from the ••• menu. Tap a bubble to go back, hold it to preview, or drop it on another to pile them up. Drag it onto the ✕ to close it.";
+    if (!ApolloFloatingTabsOutsideSupported()) {
+        return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview ]];
+    }
+
+    ApolloSettingsRow *outside =
+        [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabsOutside"
+                                     title:@"Show Outside Apollo"
+                                      isOn:^BOOL { return sFloatingPostTabsOutside; }
+                                  onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsOutsideSwitchToggled:sender]; }];
+    outside.visible = ^BOOL { return sFloatingPostTabs; };
+    footer = [footer stringByAppendingFormat:@" Show Outside Apollo lists them %@ while you're in other apps.",
+              UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+                  ? @"on the Lock Screen" : @"in the Dynamic Island or on the Lock Screen"];
+    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview, outside ]];
 }
 
 // Interface group screen (ApolloInterfaceSettingsViewController) — appearance,
@@ -2421,6 +2454,22 @@ typedef NS_ENUM(NSInteger, Tag) {
         rows:@[ actionMenus ]];
 }
 
+// Interface → Text Editor: the formatting toolbar's buttons live on their own
+// screen (ApolloEditorToolbarSettingsViewController).
+- (ApolloSettingsSection *)buildInterfaceTextEditorSection {
+    ApolloSettingsRow *toolbar =
+        [self hubDisclosureRowWithID:@"interface.editorToolbar"
+                               title:@"Customize Editor Toolbar"
+                            subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloEditorToolbarSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Text Editor"
+        footer:@"Reorder or hide the buttons above the keyboard."
+        rows:@[ toolbar ]];
+}
+
 - (ApolloSettingsSection *)buildUserProfilesLayoutSection {
     ApolloSettingsRow *layout =
         [ApolloSettingsRow disclosureRowWithID:@"profiles.layout"
@@ -2618,6 +2667,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     // Feed title tap and Posts tab long press open the tweak's Modern search
     // sheet or Apollo's Classic inline popup. Read live, so no relaunch is needed.
@@ -2684,7 +2734,10 @@ typedef NS_ENUM(NSInteger, Tag) {
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
-    NSString *footer = @"Spelling applies to screens as they open; reopen Apollo to update everything. Return Button restores your scroll position after a status bar tap.";
+    NSString *footer = @"Return Button restores your scroll position after a status bar tap.";
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        footer = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:footer];
+    }
     if (IsLiquidGlass()) {
         footer = [footer stringByAppendingString:@" Group navigation buttons under •••. Tap to expand."];
     }
@@ -3984,6 +4037,42 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 #pragma mark - Cell Builders
 
+// The limit field lies over the title: the title runs the row's full width and
+// the field's text sits right-aligned at its trailing edge. Where the two don't
+// fit on one line (the 375pt width of the iPhone 13 mini or SE, or a large text
+// size), "(unlimited)" was drawn over the end of the title. Wrap the title short
+// of the value instead: a tail indent as wide as the value keeps every title
+// line clear of it, and the row grows for the extra line. A title that fits
+// beside the value stays on one line, so a wider phone only changes at the
+// largest text sizes, where the two ran together there too.
+// The value is what the field shows: its number, or the placeholder when it's
+// empty. A number counts the clear button too, which shows while editing, so
+// starting an edit doesn't move the title. Returns whether the indent changed.
+static BOOL ApolloWrapLimitTitleClearOfValue(UITableViewCell *cell, UITextField *field, UITraitCollection *traits) {
+    // The size the settings typography pass gives the field (willDisplayCell).
+    NSDictionary *attributes = @{NSFontAttributeName: ApolloSettingsFont(UIFontTextStyleCallout, traits)};
+    CGFloat value = [field.placeholder ?: @"" sizeWithAttributes:attributes].width;
+    if (field.text.length) {
+        CGFloat clearButton = 200.0 - CGRectGetMinX([field clearButtonRectForBounds:CGRectMake(0.0, 0.0, 200.0, 44.0)]);
+        value = [field.text sizeWithAttributes:attributes].width + clearButton;
+    }
+    CGFloat tailIndent = -(ceil(value) + 8.0);
+
+    NSAttributedString *shown = cell.textLabel.attributedText;
+    NSParagraphStyle *current = shown.length ? [shown attribute:NSParagraphStyleAttributeName
+                                                        atIndex:0
+                                                 effectiveRange:NULL] : nil;
+    if (current && fabs(current.tailIndent - tailIndent) < 0.5) return NO;
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.tailIndent = tailIndent;
+    cell.textLabel.numberOfLines = 0;
+    // The label's own font and colour fill in the rest, and the settings
+    // typography pass re-fonts and recolours the whole string, indent kept.
+    cell.textLabel.attributedText = [[NSAttributedString alloc] initWithString:shown.string ?: @""
+                                                                    attributes:@{NSParagraphStyleAttributeName: style}];
+    return YES;
+}
+
 - (UITableViewCell *)textFieldCellWithIdentifier:(NSString *)identifier
                                            label:(NSString *)label
                                      placeholder:(NSString *)placeholder
@@ -4010,6 +4099,9 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         if (numerical) {
             textField.keyboardType = UIKeyboardTypeNumberPad;
         }
+        [textField addTarget:self
+                      action:@selector(apollo_limitFieldEditingChanged:)
+            forControlEvents:UIControlEventEditingChanged];
 
         textField.translatesAutoresizingMaskIntoConstraints = NO;
         [cell.contentView addSubview:textField];
@@ -4031,9 +4123,29 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     textField.text = text;
     textField.accessibilityLabel = label;   // VoiceOver: tie the field to its caption
     cell.textLabel.text = label;
+    ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection);
     [self apollo_applyPrimaryTextColorToCell:cell];
 
     return cell;
+}
+
+// Typing changes the value's width (and an emptied field shows the wider
+// placeholder): wrap the title again, and let the table take the row's new
+// height when that adds or drops a line (an updates pass keeps the keyboard up).
+- (void)apollo_limitFieldEditingChanged:(UITextField *)textField {
+    UIView *view = textField.superview;
+    while (view && ![view isKindOfClass:UITableViewCell.class]) view = view.superview;
+    UITableViewCell *cell = (UITableViewCell *)view;
+    if (!cell) return;
+    UILabel *title = cell.textLabel;
+    CGFloat width = CGRectGetWidth(title.bounds);
+    CGFloat before = [title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
+    if (!ApolloWrapLimitTitleClearOfValue(cell, textField, self.tableView.traitCollection) || width < 1.0) return;
+    if (fabs([title sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height - before) < 0.5) return;
+    [UIView performWithoutAnimation:^{
+        [self.tableView beginUpdates];
+        [self.tableView endUpdates];
+    }];
 }
 
 - (UITableViewCell *)stackedTextFieldCellWithIdentifier:(NSString *)identifier
@@ -5517,6 +5629,22 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
     // Read live at gesture time — nothing to tear down.
 }
 
+- (void)floatingPostTabsOutsideSwitchToggled:(UISwitch *)sender {
+    sFloatingPostTabsOutside = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sFloatingPostTabsOutside forKey:UDKeyFloatingPostTabsOutside];
+    ApolloFloatingTabsOutsideSettingChanged();
+    if (!sFloatingPostTabsOutside || ApolloFloatingTabsOutsideAllowed()) return;
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"Live Activities Are Off"
+                                            message:@"Turn on Live Activities for Apollo in iOS Settings to see your tabs there."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)devvitPostsSwitchToggled:(UISwitch *)sender {
     sDevvitInteractivePosts = sender.isOn;
     [[NSUserDefaults standardUserDefaults] setBool:sDevvitInteractivePosts forKey:UDKeyDevvitInteractivePosts];
@@ -6343,7 +6471,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceTextEditorSection] ];
 }
 @end
 

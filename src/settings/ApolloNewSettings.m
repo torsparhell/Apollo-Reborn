@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloFloatingTabs.h"
 #import "ApolloLiquidGlassIconPicker.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
@@ -19,7 +20,20 @@
 static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
+
+        // v4.3.0
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
+                              available:^BOOL {
+                                  if (@available(iOS 26.0, *)) return IsLiquidGlass();
+                                  return NO;
+                              }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Language" ]],
         [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
+        [ApolloNewSetting settingAtPath:@[ @"General", @"Translation", @"Translate Button" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
+                              available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Anime Lookup" ]],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],
@@ -27,11 +41,6 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass(); }],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"iPhone Duo", @"Link Posts" ]
                               available:^BOOL { return ApolloDeviceIsDuo() && IsLiquidGlass() && sDuoLandscapeLayout == 1; }],
-        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
-                              available:^BOOL {
-                                  if (@available(iOS 26.0, *)) return IsLiquidGlass();
-                                  return NO;
-                              }],
         // App icons: each one's pack screen lists it by name.
         [ApolloNewSetting settingAtPath:@[ @"App Icon", @"Classics", @"Fossil Noel" ]
                               available:^BOOL { return ApolloLiquidGlassIconListed(@"LG-fossil-noel"); }],
@@ -113,10 +122,9 @@ static void ApolloNewSettingsRedrawSoon(void) {
     });
 }
 
-static void ApolloNewSettingsMarkSeen(NSString *screen, NSString *row) {
-    if (!sApolloNewSettingsSeen) sApolloNewSettingsSeen = [NSMutableSet set];
-    NSArray<NSString *> *identifiers = ApolloNewSettingsIdentifiersAtRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen, screen, row);
+static void ApolloNewSettingsMarkIdentifiersSeen(NSArray<NSString *> *identifiers) {
     if (identifiers.count == 0) return;
+    if (!sApolloNewSettingsSeen) sApolloNewSettingsSeen = [NSMutableSet set];
     [sApolloNewSettingsSeen addObjectsFromArray:identifiers];
     NSMutableArray<NSString *> *stored = [NSMutableArray array];
     for (ApolloNewSetting *setting in ApolloNewSettingsAll()) {
@@ -126,6 +134,11 @@ static void ApolloNewSettingsMarkSeen(NSString *screen, NSString *row) {
     sApolloNewSettingsUnseenCounted = NO;
     ApolloLog(@"[NewSettings] seen: %@", [identifiers componentsJoinedByString:@", "]);
     ApolloNewSettingsRedrawSoon();
+}
+
+static void ApolloNewSettingsMarkSeen(NSString *screen, NSString *row) {
+    ApolloNewSettingsMarkIdentifiersSeen(ApolloNewSettingsIdentifiersAtRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set],
+                                                                           screen, row));
 }
 
 #pragma mark - Rows
@@ -202,6 +215,8 @@ static UIImage *ApolloNewSettingsDotImage(void) {
 @interface ApolloNewSettingsDot : UIView
 @property (nonatomic, strong) UIView *dot;
 @property (nonatomic, weak) UILabel *titleLabel;
+// The title of the row it was drawn for; its cell can move on to another row.
+@property (nonatomic, copy) NSString *row;
 @end
 
 @implementation ApolloNewSettingsDot
@@ -356,7 +371,8 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     ApolloNewSettingsRowMark mark = ApolloNewSettingsRowMarkNone;
     UILabel *titleLabel = nil;
     NSString *row = nil;
-    if (screen.length && ApolloNewSettingsAnyUnseen()) {
+    // A cell with a dot needs its title even with nothing unseen, to tell whose dot it is.
+    if (screen.length && (dot || ApolloNewSettingsAnyUnseen())) {
         titleLabel = ApolloNewSettingsTitleLabel(cell);
         row = titleLabel.text.length ? ApolloSpellingCanonical(titleLabel.text) : nil;
         if (row) mark = ApolloNewSettingsMarkForRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set], screen, row);
@@ -377,12 +393,16 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     }
 
     if (mark == ApolloNewSettingsRowMarkNone) {
-        if (dot.alpha > 0.0) {
-            if (cell.window) {
-                [UIView animateWithDuration:0.25 animations:^{ dot.alpha = 0.0; }];
-            } else {
-                dot.alpha = 0.0;
-            }
+        if (!dot) return;
+        // Only the row the dot was drawn for fades it out. Settings reloads its
+        // rows on every return to it, and a reload hands the cells to other rows
+        // while they're still in the window: a fade there, or one already
+        // running, would show a dot on a row that was never new.
+        if (cell.window && row && [row isEqualToString:dot.row]) {
+            if (dot.alpha > 0.0) [UIView animateWithDuration:0.25 animations:^{ dot.alpha = 0.0; }];
+        } else {
+            [dot.layer removeAllAnimations];
+            [UIView performWithoutAnimation:^{ dot.alpha = 0.0; }];
         }
         return;
     }
@@ -393,6 +413,7 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     }
     [cell bringSubviewToFront:dot];
     dot.titleLabel = titleLabel;
+    dot.row = row;
     [dot setNeedsLayout];
     // A reused cell may still be fading out its previous row's dot.
     [dot.layer removeAllAnimations];
@@ -529,4 +550,16 @@ void ApolloNewSettingsDecorateLabel(UIView *view, UILabel *label, NSString *scre
 void ApolloNewSettingsTitleSelected(NSString *screen, NSString *row) {
     if (!screen.length || !row.length || !ApolloNewSettingsAnyUnseen()) return;
     ApolloNewSettingsMarkSeen(screen, ApolloSpellingCanonical(row));
+}
+
+BOOL ApolloNewSettingsTitleIsNew(NSString *screen, NSString *row) {
+    if (!screen.length || !row.length || !ApolloNewSettingsAnyUnseen()) return NO;
+    return ApolloNewSettingsMarkForRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set],
+                                       screen, ApolloSpellingCanonical(row)) == ApolloNewSettingsRowMarkSetting;
+}
+
+void ApolloNewSettingsScreenSeen(NSString *screen) {
+    if (!screen.length || !ApolloNewSettingsAnyUnseen()) return;
+    ApolloNewSettingsMarkIdentifiersSeen(ApolloNewSettingsIdentifiersOnScreen(ApolloNewSettingsAll(), sApolloNewSettingsSeen ?: [NSSet set],
+                                                                              screen));
 }

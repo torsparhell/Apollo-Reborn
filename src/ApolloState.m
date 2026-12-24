@@ -29,7 +29,6 @@ BOOL sHolidayHollyFlairsEnabled = NO;
 BOOL sHolidayLightsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
-BOOL sShowDeletedComments = NO;
 BOOL sTapToRevealDeletedComments = NO;
 BOOL sPassiveDeletedComments = NO;
 BOOL sFeedTextPostThumbnails = YES;
@@ -42,9 +41,12 @@ BOOL sForwardSwipeForgetAfterScrolling = NO; // scrolling the feed away expires 
 BOOL sSwipeUpForComments = NO;
 BOOL sDevvitInteractivePosts = NO;
 BOOL sDevvitFeedWidgets = YES;
-BOOL sFloatingPostTabs = NO;         // chat-heads-style floating post tabs (ApolloFloatingTabs.xm)
+BOOL sAnimeLookup = NO;              // "Look Up Anime" post menu row (ApolloAnimeTrackerMenu.xm)
+BOOL sAnimeTrackerLinks = YES;       // effective default ON via registerDefaults; consulted only while master is on
+BOOL sFloatingPostTabs = NO;         // chat-heads-style floating tabs (ApolloFloatingTabs.xm)
 BOOL sFloatingPostTabsMagnet = YES;  // effective default ON via registerDefaults; consulted only while master is on
 BOOL sFloatingPostTabsPreview = YES; // effective default ON via registerDefaults; hold-to-preview peek cards
+BOOL sFloatingPostTabsOutside = NO;  // tabs in the Dynamic Island / on the Lock Screen (ApolloFloatingTabsActivity.swift)
 NSInteger sPreferredGIFFallbackFormat = 1; // 0=GIF, 1=MP4
 
 NSInteger sReadPostMaxCount = 0;
@@ -206,6 +208,8 @@ NSString *sMicrosoftTranslateAPIKey = nil;
 NSString *sMicrosoftTranslateRegion = nil;
 NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
+BOOL sComposerTranslateButton = YES;
+NSString *sComposerTranslateEngine = nil;
 
 BOOL sWebJSONEnabled = NO;
 BOOL sSuspensionBannerEnabled = YES;
@@ -226,6 +230,9 @@ BOOL sPiPStartHidden = NO;
 BOOL sPiPSkipButtons = NO;
 NSInteger sPiPSkipSeconds = 10;
 BOOL sPiPProgressBar = NO;
+NSInteger sPiPSoundConflict = 2; // ApolloPiPSoundConflictClosePiP
+NSInteger sPiPUnmuteOnOpen = 2;  // ApolloPiPUnmuteOnOpenNever
+BOOL sPiPReturnToPost = YES;
 
 NSInteger sNSFWBlurOverride = 0;
 BOOL sTagFilterEnabled = NO;
