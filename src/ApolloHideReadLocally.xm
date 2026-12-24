@@ -16,6 +16,7 @@
 
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
+#import "ApolloHideReadLocally.h"
 #import "ApolloPostReadState.h"
 #import "ApolloSwiftRuntime.h"
 
@@ -140,6 +141,17 @@ static NSArray *ApolloHideReadFilter(NSArray *items) {
               (unsigned long)(items.count - unread.count), (unsigned long)items.count, (unsigned long)known,
               (unsigned long)visited, (unsigned long)stickied, (unsigned long)unnamed,
               (unsigned long)historyCount, (unsigned long)seenCount);
+    return unread;
+}
+
+NSArray *ApolloHideReadUnreadPosts(NSArray *links) {
+    NSSet<NSString *> *readIDs = ApolloHideReadKnownIDs(NULL, NULL);
+    NSMutableArray *unread = [NSMutableArray arrayWithCapacity:links.count];
+    for (id link in links) {
+        NSString *postID = ApolloHideReadLinkID(link);
+        if (!postID || [readIDs containsObject:postID] || ApolloHideReadFlag(link, @selector(visited))) continue;
+        [unread addObject:link];
+    }
     return unread;
 }
 

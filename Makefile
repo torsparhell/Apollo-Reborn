@@ -119,6 +119,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloShowHiddenPostsHooks.xm \
     $(SRC_DIR)/ApolloShowHiddenPostsSettings.xm \
     $(SRC_DIR)/ApolloHideReadLocally.xm \
+    $(SRC_DIR)/ApolloBestHotTop.xm \
     $(SRC_DIR)/ApolloEmptyFeedNextPage.xm \
     $(SRC_DIR)/ApolloPredictionsRegexReuse.xm \
     $(SRC_DIR)/ApolloPasscodeLockPrompt.xm \
