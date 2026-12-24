@@ -726,7 +726,8 @@ generate_version_h:
 	commit=$$(git -C $(THEOS_PROJECT_DIR) rev-parse --short HEAD 2>/dev/null || echo unknown); \
 	mkdir -p $(THEOS_PROJECT_DIR)/$(SRC_DIR); \
 	{ echo "#define TWEAK_VERSION \"v$${version}\""; \
-	  echo "#define APOLLO_GIT_COMMIT \"$${commit}\""; } > $(THEOS_PROJECT_DIR)/$(SRC_DIR)/Version.h
+	  echo "#define APOLLO_GIT_COMMIT \"$${commit}\""; \
+	  echo "#define APOLLO_FORK_BUILT_AT \"$$(TZ=Europe/Oslo date '+%d.%m. kl. %H.%M')\""; } > $(THEOS_PROJECT_DIR)/$(SRC_DIR)/Version.h
 
 THEME_GALLERY_SOURCES := $(wildcard $(THEOS_PROJECT_DIR)/$(THEME_GALLERY_DIR)/themes/*.json)
 

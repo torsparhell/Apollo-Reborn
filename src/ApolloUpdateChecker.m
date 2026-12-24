@@ -90,8 +90,10 @@ static BOOL ApolloUpdateAutomaticChecksEnabled(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyAutomaticUpdateChecks];
 }
 
+// Off in this fork: the update sheet installs the official release, which would replace
+// the fork's own changes. This hides the settings rows and stops the automatic prompt.
 BOOL ApolloUpdateChecksAvailable(void) {
-    return !ApolloUpdateIsJailbreakInstall();
+    return NO;
 }
 
 #pragma mark - Fetch
@@ -275,7 +277,7 @@ static BOOL ApolloUpdateReminderDeferred(NSString *version) {
 
 static BOOL ApolloUpdateCanCheckAutomatically(void) {
     return [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
-           ApolloUpdateAutomaticChecksEnabled() && ApolloUpdateInstallHandoff() != ApolloUpdateHandoffNone;
+           ApolloUpdateChecksAvailable() && ApolloUpdateAutomaticChecksEnabled() && ApolloUpdateInstallHandoff() != ApolloUpdateHandoffNone;
 }
 
 static NSTimeInterval ApolloUpdateNextCheckDelay(void) {

@@ -68,6 +68,7 @@
 // Relative path on purpose: a plain "Version.h" can resolve to theos's
 // vendored lowercase version.h from this subdirectory.
 #import "../Version.h"
+#import "../ApolloForkBuild.h"
 #import "Defaults.h"
 #import "settings/ApolloBackupRestore.h"
 #import "settings/ApolloBackupDocument.h"
@@ -1140,6 +1141,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 // below, keyed by section header title (identity survives the screen split).
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     return @[
+        [self buildForkVersionSection],
         [self buildSetupSection],
         [self buildSiriSection],
         [self buildFeaturesSection],
@@ -1149,6 +1151,20 @@ typedef NS_ENUM(NSInteger, Tag) {
         [self buildPrivacySection],
         [self buildAboutSection],
     ];
+}
+
+// Which build of this fork is installed, and when it was built.
+- (ApolloSettingsSection *)buildForkVersionSection {
+    ApolloSettingsRow *build =
+        [ApolloSettingsRow valueRowWithID:@"fork.build"
+                                    title:@"Tors versjon " APOLLO_FORK_BUILD
+                                   detail:^NSString * { return @APOLLO_FORK_BUILT_AT; }
+                                 onSelect:nil];
+    build.iconSystemName = @"checkmark.seal";
+    build.iconTileColor = [UIColor systemGreenColor];
+    return [ApolloSettingsSection sectionWithTitle:nil
+                                            footer:@"Bygger på Apollo Reborn " TWEAK_VERSION "."
+                                              rows:@[ build ]];
 }
 
 // These screens retain their contextual homes in Apollo's own settings (where
